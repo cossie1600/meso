@@ -189,8 +189,10 @@ extension BluetoothManager: CBCentralManagerDelegate {
         if peripheral.identifier == self.mesoNosePeripheral?.identifier {
             DispatchQueue.main.async {
                 self.mesoNoseBattery = nil
+                self.activeHardwareError = nil
                 self.isExternalPower = false
-            }                   
+            }
+            
         }
 
         connectedPeripherals.removeValue(forKey: peripheral.identifier)
@@ -200,6 +202,7 @@ extension BluetoothManager: CBCentralManagerDelegate {
         DispatchQueue.main.async {
             if self.connectedPeripherals.isEmpty {
                 self.mesoNoseBattery = nil
+                self.activeHardwareError = nil
                 self.isExternalPower = false
                 self.statusText = BMConstants.statusDisconnectedScanning
             } else {

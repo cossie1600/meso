@@ -20,8 +20,8 @@ namespace SensorConstants {
     constexpr float BREATH_SIGNIFICANT_MAX_DROP_PCT = 45.0f;
 
     // Desorption Kinetics Thresholds (Seconds)
-    constexpr float RECOVERY_LAG_MALODOR_THRESHOLD  = 4.2f;
-    constexpr float RECOVERY_LAG_TIMEOUT_SEC        = 10.0f;
+    constexpr float RECOVERY_LAG_MALODOR_THRESHOLD  = 6.5f;   // Calibrated for 3.0s BSEC LP frame cadence
+    constexpr float RECOVERY_LAG_TIMEOUT_SEC        = 12.0f;
 }
 
 enum class BreathResult : uint8_t {

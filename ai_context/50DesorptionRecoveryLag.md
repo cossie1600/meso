@@ -21,8 +21,8 @@ The research underlying $T_{50}$ stems from **adsorption and desorption reaction
 
 #### 1. Surface Binding Affinity & Activation Energy
 
-* **Fast Recovery ($T_{50} < 4.2\text{s}$):** Non-sulfur volatile organic compounds (esters, alcohols, and aliphatic hydrocarbons from recent food, beverages, or mouthwashes) undergo weak physisorption or mild chemisorption on the heated sensor plate (~300°C). When exhalation stops and fresh air flows over the plate, these weakly bound molecules desorb rapidly.
-* **Slow Recovery ($T_{50} \ge 4.2\text{s}$):** Volatile Sulfur Compounds (VSCs—primarily Hydrogen Sulfide $H_2S$ and Methyl Mercaptan $\text{CH}_3\text{SH}$ responsible for oral malodor) form strong chemical bonds with oxygen vacancy sites on metal oxides. These compounds require higher activation energy and significantly longer relaxation windows to break surface bonds and desorb.
+* **Fast Recovery ($T_{50} < 6.5\text{s}$):** Non-sulfur volatile organic compounds (esters, alcohols, and aliphatic hydrocarbons from recent food, beverages, or mouthwashes) undergo weak physisorption or mild chemisorption on the heated sensor plate (~300°C). When exhalation stops and fresh air flows over the plate, these weakly bound molecules desorb within 1–2 BSEC LP frames (`3.0s–6.0s`).
+* **Slow Recovery ($T_{50} \ge 6.5\text{s}$):** Volatile Sulfur Compounds (VSCs—primarily Hydrogen Sulfide $H_2S$ and Methyl Mercaptan $\text{CH}_3\text{SH}$ responsible for oral malodor) form strong chemical bonds with oxygen vacancy sites on metal oxides. These compounds require higher activation energy and significantly longer relaxation windows (> 2 BSEC LP cycles, capped at `RECOVERY_LAG_TIMEOUT_SEC = 12.0s`) to break surface bonds and desorb.
 
 #### 2. Recovery Time Metrics in Sensor Literature
 
@@ -35,12 +35,8 @@ In chemical sensor characterization and international standards (such as **ISO 1
 * **Bosch BME688 Datasheet & Gas Scanner Profile Manual:** Details the physical operation of the $\text{SnO}_2$ micro-heater plate and the gas scanner response kinetics across temperature steps.
 * [Bosch Sensortec BME688 Datasheet (PDF)](https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme688-ds000.pdf)
 
-
 * **MOX Sensor Recovery Dynamics Research:** Academic literature examining the long desorption recovery times of metal oxide sensors and software algorithms used to evaluate recovery tails.
 * [Overcoming Long Recovery Time of Metal-Oxide Gas Sensors (ResearchGate)](https://www.researchgate.net/publication/339283630_Overcoming_Long_Recovery_Time_of_Metal-Oxide_Gas_Sensor_With_Certainty_Factor_Sensing_Algorithm)
 
-
 * **Standard Test Methods for VOC Detectors (ISO 16000-29):** Standard governing the evaluation of response and recovery kinetics ($\tau_{50}$) in indoor air and breath testing gas sensors.
 * [ISO 16000-29 Test Methods for VOC Detectors (Bosch BME680 Technical Specification)](https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme680-ds001.pdf)
-
-Kinetic Breath Sensing

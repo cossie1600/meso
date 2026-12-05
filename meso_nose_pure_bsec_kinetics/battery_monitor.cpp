@@ -1,28 +1,51 @@
 #include "battery_monitor.h"
-#include "soc/usb_serial_jtag_struct.h"
+
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+  #include "tusb.h"
+#else
+  #include "soc/usb_serial_jtag_struct.h"
+#endif
 
 namespace {
   uint8_t mapVoltageToPercentage(float cellVolts) {
-    if (cellVolts >= BatteryConfig::LIPO_MAX_OPERATIONAL_VOLTS) {
-      return BatteryConfig::USB_POWERED_FALLBACK_PERCENT;
+    using namespace BatteryConfig;
+
+    if (cellVolts >= LIPO_DISCHARGE_CURVE[0].volts) {
+      return LIPO_DISCHARGE_CURVE[0].percent;
     }
-    if (cellVolts <= BatteryConfig::LIPO_MIN_OPERATIONAL_VOLTS) {
-      return BatteryConfig::EMPTY_CELL_PERCENT;
+
+    const size_t lastIdx = LIPO_CURVE_POINT_COUNT - 1U;
+    if (cellVolts <= LIPO_DISCHARGE_CURVE[lastIdx].volts) {
+      return LIPO_DISCHARGE_CURVE[lastIdx].percent;
     }
 
-    constexpr float voltageRangeVolts =
-      BatteryConfig::LIPO_MAX_OPERATIONAL_VOLTS - BatteryConfig::LIPO_MIN_OPERATIONAL_VOLTS;
+    for (size_t i = 0; i < lastIdx; ++i) {
+      const SocCurvePoint &upper = LIPO_DISCHARGE_CURVE[i];
+      const SocCurvePoint &lower = LIPO_DISCHARGE_CURVE[i + 1U];
 
-    const float percentage = ((cellVolts - BatteryConfig::LIPO_MIN_OPERATIONAL_VOLTS) / voltageRangeVolts) *
-                             BatteryConfig::PERCENTAGE_FULL_SCALE;
+      if (cellVolts <= upper.volts && cellVolts >= lower.volts) {
+        const float spanVolts = upper.volts - lower.volts;
+        if (spanVolts <= 0.0f) {
+          return lower.percent;
+        }
+        const float fraction = (cellVolts - lower.volts) / spanVolts;
+        const float interpolatedPct =
+          static_cast<float>(lower.percent) +
+          (fraction * static_cast<float>(upper.percent - lower.percent));
+        return static_cast<uint8_t>(interpolatedPct + PERCENTAGE_ROUNDING_OFFSET);
+      }
+    }
 
-    return static_cast<uint8_t>(percentage);
+    return EMPTY_CELL_PERCENT;
   }
 }
 
 namespace BatteryMonitor {
 
   void init() {
+    if (!BatteryConfig::HAS_BATTERY_MONITOR) {
+      return;
+    }
     pinMode(BatteryConfig::BATTERY_ADC_PIN, INPUT);
     analogReadResolution(BatteryConfig::ADC_RESOLUTION_BITS);
     analogSetAttenuation(ADC_11db); // Full range 0 - 3.1V attenuation
@@ -33,6 +56,9 @@ namespace BatteryMonitor {
       return true;
     }
 
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+    return tud_mounted();
+#else
     static uint32_t lastSofFrame = USB_SERIAL_JTAG.fram_num.val;
     static uint32_t lastUsbSofSeenMs = 0;
     static bool hasSampledOnce = false;
@@ -51,9 +77,15 @@ namespace BatteryMonitor {
     }
 
     return (lastUsbSofSeenMs > 0) && ((nowMs - lastUsbSofSeenMs) < BatteryConfig::USB_SOF_HOLD_MS);
+#endif
   }
 
   uint8_t readPercentageAndVoltage(float &outVoltage) {
+    if (!BatteryConfig::HAS_BATTERY_MONITOR) {
+      outVoltage = BatteryConfig::UNINITIALIZED_VOLTAGE_SENTINEL;
+      return BatteryConfig::USB_POWERED_FALLBACK_PERCENT;
+    }
+
     static float s_filteredVoltage = BatteryConfig::UNINITIALIZED_VOLTAGE_SENTINEL;
     static uint8_t s_lastUntetheredPct = BatteryConfig::UNINITIALIZED_PERCENT_SENTINEL;
 

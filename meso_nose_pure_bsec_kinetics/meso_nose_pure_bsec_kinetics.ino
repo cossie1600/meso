@@ -32,6 +32,15 @@
 #define SERVICE_UUID "4fa215f0-0001-4b0e-b682-1a4c70f3a601"
 #define CHARACTERISTIC_UUID "4fa215f0-0002-4b0e-b682-1a4c70f3a601"
 
+
+extern void appendDiagReportLine(const String& line);
+extern void dumpDiagReportLog();
+
+// Add inside your command/power constants namespace (Zero Magic Numbers & Strings):
+constexpr const char* CMD_READ_DIAG_REPORT            = "97";
+constexpr const char* CMD_READ_DIAG_ALIAS             = "read_diag";
+constexpr uint32_t    POWER_AUDIT_SNAPSHOT_INTERVAL_MS = 1800000UL; // 30 minutes
+
 constexpr const char *DEVICE_BASE_NAME = "Meso Nose";
 String Device_Name = String(DEVICE_BASE_NAME);
 
@@ -39,6 +48,12 @@ constexpr const char *OFFLINE_FILE_PATH = "/offline_data.json";
 constexpr const char *LITTLEFS_MOUNT_POINT = "/littlefs";
 
 constexpr unsigned long FIVE_MINUTES_IN_MS = 300000UL;
+
+// Add to firmware constants (Zero Magic Numbers):
+constexpr uint8_t BASELINE_WARMUP_DISCARD_FRAMES = 2;
+constexpr float   BASELINE_MIN_VALID_GAS_RES   = 20000.0f;
+constexpr float   AMBIENT_DRIFT_MAX_DELTA_RH   = 1.5f;
+constexpr uint32_t RECOVERY_SENSING_WINDOW_MS  = 20000; // 20s window for 3s LP cadence
 
 constexpr uint32_t SERIAL_BAUD_RATE = 115200;
 constexpr uint32_t I2C_CLOCK_SPEED_HZ = 100000;
@@ -57,7 +72,7 @@ constexpr uint32_t NOTIFY_ULP_INTERVAL_MS = 300000;
 constexpr uint32_t NOTIFY_LP_INTERVAL_MS = 3000;
 constexpr uint32_t BREATH_WAIT_TIMEOUT_MS = 30000;
 constexpr uint32_t BREATH_SENSING_WINDOW_MS = 10000;
-constexpr uint32_t RECOVERY_SENSING_WINDOW_MS = 15000;
+
 constexpr uint32_t POLL_TICK_DELAY_MS = 20;
 
 constexpr uint8_t BASELINE_TARGET_SAMPLE_COUNT = 3;
@@ -73,6 +88,10 @@ constexpr uint32_t THERMAL_TRANSIENT_SUPPRESSION_MS = 4000;
 constexpr float T50_CALCULATION_FACTOR = 0.5f;
 constexpr float HIGH_BASELINE_HUMIDITY_THRESHOLD_PCT = 80.0f;
 constexpr float MILLISECONDS_TO_SECONDS_CONVERSION = 1000.0f;
+
+constexpr const char *ERROR_KEY                       = "error";
+constexpr const char *ERROR_BATTERY_CRITICALLY_LOW    = "BATTERY_CRITICALLY_LOW";
+constexpr const char *ERROR_BATTERY_TOO_LOW_FOR_TEST  = "BATTERY_TOO_LOW_FOR_TEST";
 
 constexpr const char *STATE_EXHALATION_TOO_WEAK = "EXHALATION_TOO_WEAK";
 constexpr const char *STATE_READY_PLEASE_BLOW = "READY_PLEASE_BLOW";
@@ -188,6 +207,7 @@ volatile bool newGasDataAvailable = false;
 volatile bool pendingBreathCommand = false;
 volatile bool pendingDiagCommand = false;
 volatile bool pendingPowerDiagCommand = false;
+volatile bool pendingReadDiagCommand = false;
 volatile bool pendingFlush = false;
 volatile bool pendingFastAdvRestart   = false;
 uint8_t bmeI2cAddr = BME68X_I2C_ADDR_HIGH;
@@ -325,16 +345,21 @@ bool prepareAndCaptureBaseline(float &outBaselineRes, float &outBaseHumidity, fl
   uint8_t validCount = 0;
   uint32_t startMs = millis();
 
+  uint8_t discardedWarmupFrames = 0;
   while (validCount < BASELINE_TARGET_SAMPLE_COUNT && ((millis() - startMs) < BASELINE_CAPTURE_TIMEOUT_MS)) {
     float rawRes = 0.0f;
     if (readBsecFrame(rawRes)) {
-      if (rawRes >= HW_MIN_SENSOR_GAS_RES) {
-        sumRes += rawRes;
-        sumHumidity += sensorData.currentHumidity;
-        sumTemp += sensorData.currentTemp;
-        validCount++;
-        VERBOSE_LOG("[BASELINE SAMPLE #" + String(validCount) + "]: GasRes=" + String((long)rawRes) + " Ohm | RH=" + String(sensorData.currentHumidity, 1) + "% | Temp=" + String(sensorData.currentTemp, 1) + "C");
+      if (rawRes < BASELINE_MIN_VALID_GAS_RES) {
+        continue;
       }
+      if (discardedWarmupFrames < BASELINE_WARMUP_DISCARD_FRAMES) {
+        discardedWarmupFrames++;
+        continue;
+      }
+      sumRes += rawRes;
+      sumHumidity += sensorData.currentHumidity;
+      sumTemp += sensorData.currentTemp;
+      validCount++;
     }
     vTaskDelay(pdMS_TO_TICKS(POLL_TICK_DELAY_MS));
   }
@@ -371,6 +396,14 @@ bool waitForBreathExhalation(float baseGasRes, float baseHumidity, float baseTem
       }
 
       const float rawDeltaRH = sensorData.currentHumidity - baseHumidity;
+
+      // Track upward clean-air stabilization prior to exhalation so gDrop never skews negative
+      if (rawDeltaRH < AMBIENT_DRIFT_MAX_DELTA_RH && currentGasRes > baseGasRes) {
+        baseGasRes = currentGasRes;
+        baseHumidity = sensorData.currentHumidity;
+        outMinRes = baseGasRes;
+      }
+
       const float gasDropPct = (baseGasRes > 0.0f)
                                  ? (((baseGasRes - currentGasRes) / baseGasRes) * PERCENTAGE_SCALE_FACTOR)
                                  : 0.0f;
@@ -499,10 +532,14 @@ void processBreathTestResults(float baseRes, float minRes, float maxDeltaHumidit
   sensorData.recoveryLagSec = recoveryLag;
   sensorData.ptcResult = evaluateBreathResultWrapper(deltaDrop, maxDeltaHumidity, recoveryLag);
 
-  dispatchData("{\"status\":\"" + String(STATUS_BREATH_TEST_COMPLETE) + "\"}");
+  // 1. Dispatch final evaluation telemetry FIRST so iOS caches ptc_result before completion state
   dispatchData(sensorData.toJsonString());
+  vTaskDelay(pdMS_TO_TICKS(BLE_FLUSH_DELAY_MS));
 
-  // Note: resetTestEvaluationData() only clears breath test transients, not battery
+  // 2. Dispatch completion trigger AFTER result payload is queued
+  dispatchData("{\"status\":\"" + String(STATUS_BREATH_TEST_COMPLETE) + "\"}");
+
+  // Clear breath test transients while preserving ambient telemetry & resting batteryPct
   resetTestEvaluationData();
 }
 
@@ -527,6 +564,25 @@ bool checkAmbientEnv() {
 
 void runBreathSequence() {
   logMessage("[SEQUENCE START]: Breath test sequence initiated (Pure BSEC LP).");
+
+  // Guard against mid-test MOX heater brownout on borderline cells
+  if (!BatteryMonitor::isCharging() && BatteryConfig::HAS_BATTERY_MONITOR) {
+    float restingVolts = 0.0f;
+    const uint8_t restingSoc = BatteryMonitor::readPercentageAndVoltage(restingVolts);
+    if (restingVolts >= BatteryConfig::MIN_PHYSICAL_CELL_DETECT_VOLTS &&
+        restingVolts < BatteryConfig::MIN_BREATH_TEST_START_VOLTS) {
+      logMessage("[SEQUENCE ABORTED]: Battery voltage (" + String(restingVolts, VOLTAGE_FLOAT_PRECISION) +
+                 "V) below breath test threshold.");
+      dispatchData("{\"" + String(ERROR_KEY) + "\":\"" + String(ERROR_BATTERY_TOO_LOW_FOR_TEST) +
+                   "\",\"voltage\":" + String(restingVolts, DURATION_FLOAT_PRECISION) +
+                   ",\"soc\":" + String(restingSoc) + "}");
+      resetToULP();
+      setBleConnectionSpeed(false);
+      currentMode = MODE_IDLE;
+      return;
+    }
+  }
+  
   if (!checkAmbientEnv()) return;
   resetTestEvaluationData();
 
@@ -645,7 +701,10 @@ void handleCommand(String command) {
   logMessage("[CMD RX]: Received command: '" + command + "'");
   dispatchData("{\"rx_cmd\":\"" + command + "\"}");
 
-  if (command == CMD_BREATH_SHORT || command == CMD_BREATH_CHAR || command == CMD_BREATH_FULL) {
+  if (command == CMD_READ_DIAG_REPORT || command == CMD_READ_DIAG_ALIAS) {
+    pendingReadDiagCommand = true;
+    return;
+  } else if (command == CMD_BREATH_SHORT || command == CMD_BREATH_CHAR || command == CMD_BREATH_FULL) {
     if (!systemReady || !bsecReady || currentMode == MODE_BREATH_TEST) return;
     currentMode = MODE_BREATH_TEST;
     pendingBreathCommand = true;
@@ -969,6 +1028,10 @@ void loop() {
     pendingDiagCommand = false;
     executeDiagnosticSequence();
     return;
+  }
+  if (pendingReadDiagCommand) {
+    pendingReadDiagCommand = false;
+    dumpDiagReportLog();
   }
   if (pendingBreathCommand) {
     pendingBreathCommand = false;

@@ -51,45 +51,23 @@ struct VotreAirDashboardView: View {
     }
     
     private var batteryState: BatteryDisplayState {
-        guard bleManager.isConnected else {
-            return .unknown
-        }
-
-        // Use live telemetry percentage if available, otherwise check stored samples
-        let rawBattery = bleManager.mesoNoseBattery ?? latestSample?.battery
-
-        guard let battery = rawBattery else {
-            return .unknown
-        }
-
-        // 0% when plugged into USB indicates a floating or unpopulated cell terminal (0.63V bias)
-        if battery == MesoNoseConstants.zeroInt && !bleManager.hasReceivedLiveTelemetry {
-            return .externalPower
-        }
-
-        return .battery(level: battery)
-    }
-
-    private var allBreathSamples: [MesoNoseSample] {
-        var uniqueSamples: [MesoNoseSample] = []
-
-        for sample in bleManager.mesoNoseSamples where sample.breathDropDelta > MesoNoseConstants.zeroDouble {
-            let isDuplicate = uniqueSamples.contains { existing in
-                existing.voc == sample.voc &&
-                existing.breathDropDelta == sample.breathDropDelta &&
-                existing.ptcResult == sample.ptcResult
+            guard bleManager.isConnected else {
+                return .unknown
             }
 
-            if !isDuplicate {
-                uniqueSamples.append(sample)
+            if bleManager.isExternalPower {
+                return .externalPower
             }
-        }
 
-        return uniqueSamples
-    }
+            guard let battery = bleManager.mesoNoseBattery ?? latestSample?.battery else {
+                return .unknown
+            }
+
+            return .battery(level: battery)
+        }
 
     private var recentBreathSamples: [MesoNoseSample] {
-        Array(allBreathSamples.prefix(UIConstants.dashboardCardLimit))
+        Array(bleManager.allBreathSamples.prefix(UIConstants.dashboardCardLimit))
     }
 
     var body: some View {
@@ -111,7 +89,7 @@ struct VotreAirDashboardView: View {
                     Spacer(minLength: 20)
 
                     // Your Air Insights Section
-                    if !allBreathSamples.isEmpty {
+                    if !bleManager.allBreathSamples.isEmpty {
                         VStack(alignment: .leading, spacing: UIConstants.sectionVStackSpacing) {
                             // Section Header with "See All"
                             HStack {
@@ -152,7 +130,7 @@ struct VotreAirDashboardView: View {
             }
             .globalAppBackground()
             .onChange(of: bleManager.breathTestState) { _, newState in
-                if newState == .completed, let newestSample = allBreathSamples.first {
+                if newState == .completed, let newestSample = bleManager.allBreathSamples.first {
                     withAnimation {
                         highlightedSampleID = newestSample.timestamp
                     }
@@ -173,29 +151,51 @@ enum BatteryDisplayState {
     case externalPower
     case unknown
 
+    private struct BatteryStrings {
+        static let percentFormat = "%d%%"
+        static let usbLabel = "USB"
+        static let unknownLabel = "--%"
+        static let boltIcon = "bolt.fill"
+        static let slashIcon = "battery.slash"
+        static let icon100 = "battery.100"
+        static let icon75 = "battery.75"
+        static let icon50 = "battery.50"
+        static let icon25 = "battery.25"
+    }
+
+    private struct BatteryThresholds {
+        static let highStart: Int = 75
+        static let mediumStart: Int = 50
+        static let lowStart: Int = 25
+    }
+
     var text: String {
         switch self {
         case .battery(let level):
-            return "\(level)%"
+            return String(format: BatteryStrings.percentFormat, level)
         case .externalPower:
-            return "USB"
+            return BatteryStrings.usbLabel
         case .unknown:
-            return "--%"
+            return BatteryStrings.unknownLabel
         }
     }
 
     var iconName: String {
         switch self {
         case .externalPower:
-            return "bolt.fill"
+            return BatteryStrings.boltIcon
         case .unknown:
-            return "battery.slash"
+            return BatteryStrings.slashIcon
         case .battery(let level):
             switch level {
-            case 75...100: return "battery.100"
-            case 50..<75:  return "battery.75"
-            case 25..<50:  return "battery.50"
-            default:       return "battery.25"
+            case BatteryThresholds.highStart...MesoNoseConstants.maxValidBatteryPercent:
+                return BatteryStrings.icon100
+            case BatteryThresholds.mediumStart..<BatteryThresholds.highStart:
+                return BatteryStrings.icon75
+            case BatteryThresholds.lowStart..<BatteryThresholds.mediumStart:
+                return BatteryStrings.icon50
+            default:
+                return BatteryStrings.icon25
             }
         }
     }
@@ -207,9 +207,9 @@ enum BatteryDisplayState {
         case .unknown:
             return Color.appSecondaryText
         case .battery(let level):
-            if level <= 15 {
+            if level <= MesoNoseConstants.minTestStartBatteryPercent {
                 return Color.red
-            } else if level <= 30 {
+            } else if level <= MesoNoseConstants.lowBatteryWarningPercent {
                 return Color.orange
             }
             return Color.appSecondaryText

@@ -21,6 +21,11 @@ struct MesoNoseConstants {
     static let transientWarmupVocFloor: Int = 1_000
     // Blow guard timeout: 30s firmware wait + 2s BLE notification transport buffer
     static let blowWindowTimeoutSeconds: TimeInterval = 32.0
+    
+    static let minTestStartBatteryPercent: Int = 10      // Matches BatteryConfig::MIN_BREATH_TEST_START_PCT
+    static let lowBatteryWarningPercent: Int = 20        // Header icon amber threshold
+    static let mediumBatteryPercent: Int = 50
+    static let highBatteryPercent: Int = 75
 }
 
 struct MesoNosePayloadKeys {
@@ -40,14 +45,23 @@ struct MesoNosePayloadKeys {
     static let recoveryLagSec = "recovery_lag_sec"
     static let breathMin = "breath_min"
     static let seconds = "seconds"
-    static let remainingSec = "remaining_sec"
+    static let remainingSec = "remaining_sec"    
     static let battery = "battery"
+    static let error = "error"
+    static let voltage = "voltage"
+    static let soc = "soc"
 
     static let allValidKeys: Set<String> = [
         temp, rh, press, voc, co2, ptcResult, status,
         state, rxCmd, dH, gDrop, breathDropDelta, selectivityRatio,
         recoveryLagSec, breathMin, seconds, remainingSec, battery,
+        error, voltage, soc,
     ]
+}
+
+enum MesoNoseFirmwareError: String {
+    case batteryCriticallyLow = "BATTERY_CRITICALLY_LOW"
+    case batteryTooLowForTest = "BATTERY_TOO_LOW_FOR_TEST"
 }
 
 enum MesoNoseFirmwareStatus: String {
@@ -176,6 +190,11 @@ struct MesoNoseUIStrings {
         "Test trigger unlocks automatically once ready."
     static let actionSearchAndConnect = "Search & Connect"
 
+    static let batteryCriticallyLow =
+        "Pendant battery is critically low. Please recharge."
+    static let batteryTooLowForTest =
+        "Battery is too low to run a breath test. Please charge your pendant first."
+    
     static func warmingUpFormatted(mins: Int, secs: Int) -> String {
         return String(format: "Pendant Warming Up (%dm %02ds)...", mins, secs)
     }
@@ -275,6 +294,12 @@ extension BluetoothManager {
             $0.name?.hasPrefix(AppConfig.mesoNoseBluetoothName) == true || $0.identifier == savedMesoNoseUUID
         }
     }
+    
+    var isMesoNoseBatteryTooLowForTest: Bool {
+        guard mesoNosePeripheral != nil, !isExternalPower else { return false }
+        guard let battery = mesoNoseBattery else { return false }
+        return battery <= MesoNoseConstants.minTestStartBatteryPercent
+    }
 
     func sendMesoNoseCommand(_ command: AppConfig.MesoNoseCommand) {
         self.lastSentCommand = command
@@ -334,6 +359,7 @@ extension BluetoothManager {
         isPairingModeActive = false
         hasReceivedLiveTelemetry = false
         mesoNoseBattery = nil
+        activeHardwareError = nil
         isExternalPower = false
         centralManager?.cancelPeripheralConnection(peripheral)
         connectedPeripherals.removeValue(forKey: peripheral.identifier)
@@ -385,6 +411,14 @@ extension BluetoothManager {
                 self.statusText = MesoNoseUIStrings.warmingUpBlocked
                 return
             }
+            
+            if self.isMesoNoseBatteryTooLowForTest {
+                self.activeHardwareError = .batteryTooLowForTest
+                self.statusText = MesoNoseUIStrings.batteryTooLowForTest
+                AppLogger.writeLog("[GUARD]: Blocked triggerBreathTest() - battery (\(self.mesoNoseBattery ?? MesoNoseConstants.zeroInt)%) <= \(MesoNoseConstants.minTestStartBatteryPercent)%.")
+                return
+            }
+            self.activeHardwareError = nil
 
             guard
                 self.breathTestState == .idle
@@ -486,13 +520,34 @@ extension BluetoothManager {
             if let sample = MesoNoseSample(jsonString: text),
                let bat = sample.battery,
                bat >= MesoNoseConstants.minValidBatteryPercent && bat <= MesoNoseConstants.maxValidBatteryPercent {
-                if bat == BMConstants.zeroBatteryThreshold {
-                    self.mesoNoseBattery = BMConstants.tetheredFallbackBatteryPercent
-                    self.isExternalPower = true
-                } else {
-                    self.mesoNoseBattery = bat
+                self.mesoNoseBattery = bat
+                self.isExternalPower = false
+                if bat > MesoNoseConstants.minTestStartBatteryPercent &&
+                   (self.activeHardwareError == .batteryTooLowForTest || self.activeHardwareError == .batteryCriticallyLow) {
+                    self.activeHardwareError = nil
+                }
+            }
+            
+            // 0. Handle firmware error payloads (e.g. low-battery cutoff or pre-test voltage sag guard)
+            if let errorStr = jsonObj[MesoNosePayloadKeys.error] as? String {
+                if let socVal = jsonObj[MesoNosePayloadKeys.soc] as? Int {
+                    self.mesoNoseBattery = socVal
                     self.isExternalPower = false
                 }
+                if let firmwareError = MesoNoseFirmwareError(rawValue: errorStr) {
+                    self.activeHardwareError = firmwareError
+                    switch firmwareError {
+                    case .batteryCriticallyLow:
+                        self.mesoNoseBattery = MesoNoseConstants.minValidBatteryPercent
+                        self.statusText = MesoNoseUIStrings.batteryCriticallyLow
+                    case .batteryTooLowForTest:
+                        self.statusText = MesoNoseUIStrings.batteryTooLowForTest
+                    }
+                }
+                if self.breathTestState != .idle {
+                    self.handleBreathTestCompletion(didSucceed: false, failureReason: errorStr)
+                }
+                return
             }
             
             // 1. Handle status flags using MesoNoseFirmwareStatus
@@ -825,6 +880,30 @@ extension BluetoothManager {
             }
         }
     }
+    var allBreathSamples: [MesoNoseSample] {
+            var uniqueSamples: [MesoNoseSample] = []
+
+            for sample in mesoNoseSamples {
+                let hasValidPtcResult = !sample.ptcResult.isEmpty &&
+                                        sample.ptcResult != MesoNoseResult.none.rawValue &&
+                                        sample.ptcResult != MesoNoseResult.invalidExhalation.rawValue
+                let hasPositiveBreathDrop = sample.breathDropDelta > MesoNoseConstants.zeroDouble
+
+                guard hasValidPtcResult || hasPositiveBreathDrop else { continue }
+
+                let isDuplicate = uniqueSamples.contains { existing in
+                    existing.voc == sample.voc &&
+                    existing.breathDropDelta == sample.breathDropDelta &&
+                    existing.ptcResult == sample.ptcResult
+                }
+
+                if !isDuplicate {
+                    uniqueSamples.append(sample)
+                }
+            }
+
+            return uniqueSamples
+        }
 }
 
 // MARK: - JSON Validation Helper Extension

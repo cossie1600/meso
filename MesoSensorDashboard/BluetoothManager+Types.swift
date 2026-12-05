@@ -64,6 +64,12 @@ struct BMConstants {
     static let maxValidAmbientTempC: Double = 40.0
     static let minValidAmbientHumidityPct: Double = 20.0
     static let maxValidAmbientHumidityPct: Double = 85.0
+    
+    static let errorKey = "error"
+    static let batteryCriticallyLowCode = "BATTERY_CRITICALLY_LOW"
+    static let batteryTooLowForTestCode = "BATTERY_TOO_LOW_FOR_TEST"
+    static let ptcResultNone = "NONE"
+    static let breathResultHistoryLimit = 20
 
     static func statusConnectingTo(_ deviceName: String) -> String {
         "Connecting to \(deviceName)..."

@@ -10,19 +10,40 @@ struct BreathOdorInsightCard: View {
 
     private struct UIConstants {
         static let cardTitle = "Breath Odor Insight"
+        static let playIconName = "play.fill"
+        static let stopIconName = "square.fill"
+        static let lowBatteryIconName = "battery.25"
         static let titleFontSize: CGFloat = 18.0
         static let statusFontSize: CGFloat = 13.0
+        static let iconFontSize: CGFloat = 14.0
         static let buttonSize: CGFloat = 38.0
         static let buttonCornerRadius: CGFloat = 10.0
+        static let cardCornerRadius: CGFloat = 16.0
         static let cardPaddingHorizontal: CGFloat = 16.0
         static let cardPaddingVertical: CGFloat = 14.0
+        static let headerSpacing: CGFloat = 8.0
+        static let guidanceSpacing: CGFloat = 6.0
+        static let guidanceTopPadding: CGFloat = 2.0
+        static let spinnerScale: CGFloat = 0.7
+        static let disabledButtonOpacity: Double = 0.45
+        static let enabledButtonOpacity: Double = 1.0
+        static let stopButtonBackgroundOpacity: Double = 0.85
+        static let playButtonBackgroundOpacity: Double = 0.60
+        static let cardBackgroundOpacity: Double = 0.40
+        static let cardBorderOpacity: Double = 0.50
+        static let cardBorderWidth: CGFloat = 1.0
+        static let animationDuration: Double = 0.3
     }
 
     private var isTesting: Bool {
         bleManager.breathTestState != .idle && bleManager.breathTestState != .completed
     }
 
-    /// Derives active guidance text matching BreathTestState
+    private var isBatteryBlocked: Bool {
+        !isTesting && bleManager.isMesoNoseBatteryTooLowForTest
+    }
+
+    /// Derives active guidance text matching BreathTestState or pre-flight battery guard
     private var activeGuidanceText: String? {
         switch bleManager.breathTestState {
         case .coldBootWarmup:
@@ -38,6 +59,9 @@ struct BreathOdorInsightCard: View {
         case .timeout:
             return MesoNoseUIStrings.noBreathDetected
         case .idle:
+            if bleManager.isMesoNoseBatteryTooLowForTest {
+                return MesoNoseUIStrings.batteryTooLowForTest
+            }
             return nil
         }
     }
@@ -54,12 +78,12 @@ struct BreathOdorInsightCard: View {
         case .timeout:
             return Color.red
         case .idle:
-            return Color.appSecondaryText
+            return bleManager.isMesoNoseBatteryTooLowForTest ? Color.orange : Color.appSecondaryText
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: UIConstants.headerSpacing) {
             // Header Row: Title + Compact Square Toggle Button
             HStack(alignment: .center) {
                 Text(UIConstants.cardTitle)
@@ -77,28 +101,33 @@ struct BreathOdorInsightCard: View {
                         }
                     }
                 }) {
-                    Image(systemName: isTesting ? "square.fill" : "play.fill")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                    Image(systemName: isTesting ? UIConstants.stopIconName : UIConstants.playIconName)
+                        .font(.system(size: UIConstants.iconFontSize, weight: .bold, design: .rounded))
                         .foregroundColor(isTesting ? Color.white : Color.appPrimaryText)
                         .frame(width: UIConstants.buttonSize, height: UIConstants.buttonSize)
                         .background(
                             isTesting
-                                ? Color.red.opacity(0.85)
-                                : Color.white.opacity(0.60)
+                                ? Color.red.opacity(UIConstants.stopButtonBackgroundOpacity)
+                                : Color.white.opacity(UIConstants.playButtonBackgroundOpacity)
                         )
                         .cornerRadius(UIConstants.buttonCornerRadius)
                 }
-                .disabled(!bleManager.isConnected && !isTesting)
+                .disabled((!bleManager.isConnected && !isTesting) || isBatteryBlocked)
+                .opacity(isBatteryBlocked ? UIConstants.disabledButtonOpacity : UIConstants.enabledButtonOpacity)
             }
 
             // Live Dynamic Guidance / Status Evaluation Text
             if let guidanceText = activeGuidanceText {
-                HStack(spacing: 6) {
+                HStack(spacing: UIConstants.guidanceSpacing) {
                     if bleManager.breathTestState == .coldBootWarmup ||
                        bleManager.breathTestState == .warmingUp ||
                        bleManager.breathTestState == .processing {
                         ProgressView()
-                            .scaleEffect(0.7)
+                            .scaleEffect(UIConstants.spinnerScale)
+                    } else if isBatteryBlocked {
+                        Image(systemName: UIConstants.lowBatteryIconName)
+                            .font(.system(size: UIConstants.statusFontSize, weight: .semibold))
+                            .foregroundColor(activeGuidanceColor)
                     }
                     
                     Text(guidanceText)
@@ -106,19 +135,22 @@ struct BreathOdorInsightCard: View {
                         .foregroundColor(activeGuidanceColor)
                         .multilineTextAlignment(.leading)
                 }
-                .padding(.top, 2)
+                .padding(.top, UIConstants.guidanceTopPadding)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(.horizontal, UIConstants.cardPaddingHorizontal)
         .padding(.vertical, UIConstants.cardPaddingVertical)
-        // Bright translucent white card background
-        .background(Color.white.opacity(0.40))
-        .cornerRadius(16)
+        .background(Color.white.opacity(UIConstants.cardBackgroundOpacity))
+        .cornerRadius(UIConstants.cardCornerRadius)
         .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.white.opacity(0.50), lineWidth: 1)
+            RoundedRectangle(cornerRadius: UIConstants.cardCornerRadius)
+                .stroke(
+                    isBatteryBlocked ? Color.orange.opacity(UIConstants.cardBorderOpacity) : Color.white.opacity(UIConstants.cardBorderOpacity),
+                    lineWidth: UIConstants.cardBorderWidth
+                )
         )
-        .animation(.smooth(duration: 0.3), value: bleManager.breathTestState)
+        .animation(.smooth(duration: UIConstants.animationDuration), value: bleManager.breathTestState)
+        .animation(.smooth(duration: UIConstants.animationDuration), value: isBatteryBlocked)
     }
 }

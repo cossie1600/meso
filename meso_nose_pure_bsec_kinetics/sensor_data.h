@@ -54,4 +54,22 @@ struct SensorData {
   }
 };
 
+namespace OfflineLogConfig {
+    constexpr size_t       MAX_OFFLINE_AMBIENT_SAMPLES      = 24U;        // 2 hours @ 300s ULP cadence
+    constexpr uint32_t     UNTETHERED_BATT_SNAP_INTERVAL_MS = 1800000UL;  // 30 minutes
+    constexpr const char*  CMD_DUMP_OFFLINE_SAMPLES         = "96";
+    constexpr const char*  CMD_DUMP_OFFLINE_SAMPLES_ALIAS   = "read_samples";
+    constexpr unsigned int SAMPLE_FLOAT_PRECISION           = 1U;
+    constexpr unsigned int VOLTAGE_SNAP_PRECISION           = 3U;
+}
+
+struct OfflineAmbientSample {
+    uint32_t uptimeSec;
+    float    tempC;
+    float    humidityPct;
+    float    gasResOhms;
+    uint8_t  batteryPct;
+    bool     valid;
+};
+
 #endif // SENSOR_DATA_H

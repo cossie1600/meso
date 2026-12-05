@@ -32,6 +32,7 @@ class BluetoothManager: NSObject, AirQualityManagerProtocol {
     @Published var ignoredMesoNoseUUID: UUID? = nil
     @Published var isPairingModeActive: Bool = false
     @Published var hasReceivedLiveTelemetry: Bool = false
+    @Published var activeHardwareError: MesoNoseFirmwareError? = nil
     
     @MainActor var currentFetchLimit: Int = BMConstants.initialCardLimit
     
