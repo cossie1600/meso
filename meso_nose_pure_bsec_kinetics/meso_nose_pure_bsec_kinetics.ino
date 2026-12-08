@@ -582,7 +582,7 @@ void runBreathSequence() {
       return;
     }
   }
-  
+
   if (!checkAmbientEnv()) return;
   resetTestEvaluationData();
 
@@ -939,7 +939,9 @@ void setup() {
 
   // When USB host is present, allow macOS/PC CDC port re-enumeration after upload/reset
   // to complete before printing boot logs; skip delay on battery to conserve energy
-  const bool isUsbConnected = BatteryMonitor::isCharging();
+  
+  //const bool isUsbConnected = BatteryMonitor::isCharging();  
+  const bool isUsbConnected = BatteryMonitor::isCharging() || bool(Serial);
   if (isUsbConnected) {
     delay(MesoPowerConfig::USB_ENUM_TIMEOUT_MS);
   }
@@ -1080,7 +1082,8 @@ void loop() {
   const bool isSerialSessionActive = (Serial.available() > 0) ||
   ((lastSerialActivityMs > 0) && ((millis() - lastSerialActivityMs) < MesoPowerConfig::SERIAL_RX_WAKE_HOLD_MS));
 
-  const bool isUsbTethered = BatteryMonitor::isCharging() || isSerialSessionActive;
+  //const bool isUsbTethered = BatteryMonitor::isCharging() || isSerialSessionActive;
+  const bool isUsbTethered = BatteryMonitor::isCharging() || bool(Serial) || isSerialSessionActive;
 
   static bool wasUsbTethered = true;
   if (isUsbTethered && !wasUsbTethered) {
