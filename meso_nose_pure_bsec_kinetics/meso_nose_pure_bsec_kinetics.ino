@@ -50,7 +50,7 @@ constexpr const char *LITTLEFS_MOUNT_POINT = "/littlefs";
 constexpr unsigned long FIVE_MINUTES_IN_MS = 300000UL;
 
 // Add to firmware constants (Zero Magic Numbers):
-constexpr uint8_t BASELINE_WARMUP_DISCARD_FRAMES = 2;
+constexpr uint8_t BASELINE_WARMUP_DISCARD_FRAMES = 1;
 constexpr float   BASELINE_MIN_VALID_GAS_RES   = 20000.0f;
 constexpr float   AMBIENT_DRIFT_MAX_DELTA_RH   = 1.5f;
 constexpr uint32_t RECOVERY_SENSING_WINDOW_MS  = 20000; // 20s window for 3s LP cadence
@@ -76,8 +76,8 @@ constexpr uint32_t BREATH_SENSING_WINDOW_MS = 10000;
 constexpr uint32_t POLL_TICK_DELAY_MS = 20;
 
 constexpr uint8_t BASELINE_TARGET_SAMPLE_COUNT = 3;
-constexpr uint32_t BASELINE_CAPTURE_TIMEOUT_MS = 15000UL;
-constexpr float HW_MIN_SENSOR_GAS_RES = 5000.0f;
+constexpr uint32_t BASELINE_CAPTURE_TIMEOUT_MS = 25000UL;
+constexpr float HW_MIN_SENSOR_GAS_RES = 1000.0f;
 
 constexpr float PARTIAL_EXHALATION_MIN_DELTA_RH_PCT = 0.8f;
 constexpr float EXHALATION_MIN_MOISTURE_DELTA_RH_PCT = SensorConstants::DRY_MOUTH_MAX_DELTA_RH_PCT;
@@ -265,8 +265,7 @@ bool updateBsecSubscription(float sampleRate) {
     return true;
   }
 
-  delete bsec;
-  bsec = new Bsec2();
+  // Re-run bsec_init() via begin() on the existing instance to clear the 300s ULP nextCall timestamp
   if (!bsec->begin(bmeI2cAddr, Wire)) {
     logMessage(String(MesoPowerLogs::BSEC_SUB_FAIL) + String(bsec->status));
     bsecReady = false;
@@ -400,8 +399,7 @@ bool waitForBreathExhalation(float baseGasRes, float baseHumidity, float baseTem
       // Track upward clean-air stabilization prior to exhalation so gDrop never skews negative
       if (rawDeltaRH < AMBIENT_DRIFT_MAX_DELTA_RH && currentGasRes > baseGasRes) {
         baseGasRes = currentGasRes;
-        baseHumidity = sensorData.currentHumidity;
-        outMinRes = baseGasRes;
+        baseHumidity = sensorData.currentHumidity;        
       }
 
       const float gasDropPct = (baseGasRes > 0.0f)
@@ -434,20 +432,10 @@ bool waitForBreathExhalation(float baseGasRes, float baseHumidity, float baseTem
       // Defect 2 Fix: Absolute VOC magnitude latch
       const bool isStrongVocLatch = (gasDropPct >= EXHALATION_FORCE_TRIGGER_GAS_DROP_PCT);
 
-      if (isStrongVocLatch) {
-        logMessage("[BLOW TRIGGERED]: Absolute VOC drop latch met (" +
-                   String(gasDropPct, TELEMETRY_FLOAT_PRECISION) + "% >= " +
-                   String(EXHALATION_FORCE_TRIGGER_GAS_DROP_PCT, TELEMETRY_FLOAT_PRECISION) + "%)!");
-        return true;
-      }
-
-      if (isStandardBreath) {
-        logMessage("[BLOW TRIGGERED]: Valid moisture spike and gas drop detected!");
-        return true;
-      }
-
-      if (isHighAmbientHum) {
-        logMessage("[BLOW TRIGGERED]: High ambient humidity blow condition detected!");
+      if (isStrongVocLatch || isStandardBreath || isHighAmbientHum) {
+        outMinRes = currentGasRes;
+        logMessage("[BLOW TRIGGERED]: Drop=" + String(gasDropPct, TELEMETRY_FLOAT_PRECISION) +
+                   "% | MinRes=" + String((long)outMinRes) + " Ohm");
         return true;
       }
     }
