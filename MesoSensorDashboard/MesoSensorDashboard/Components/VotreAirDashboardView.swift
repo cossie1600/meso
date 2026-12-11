@@ -17,13 +17,16 @@ struct VotreAirDashboardView: View {
 
     private var formattedTemperature: String {
         TemperatureUI.format(
-            celsiusValue: latestSample?.temp,
+            celsiusValue: bleManager.settledHeaderTempC,
             unit: preferredTemperatureUnit
         )
     }
+
     private struct UIConstants {
         static let sectionTitle = "YOUR AIR INSIGHTS"
         static let seeAllText = "See All"
+        static let humidityFormat = "%.1f%% RH"
+        static let humidityPlaceholder = "--% RH"
         static let dashboardCardLimit: Int = 3
 
         static let sectionTitleFontSize: CGFloat = 12.0
@@ -35,36 +38,42 @@ struct VotreAirDashboardView: View {
         
         static let outerPadding: CGFloat = 16.0
         static let bottomScrollViewPadding: CGFloat = 24.0
+        static let headerHorizontalPadding: CGFloat = 4.0
+        static let sectionSpacerMinLength: CGFloat = 20.0
         
+        static let highlightScaleActive: CGFloat = 1.03
+        static let highlightScaleNormal: CGFloat = 1.0
+        static let highlightShadowOpacity: Double = 0.40
+        static let highlightShadowRadius: CGFloat = 8.0
+        static let cardCornerRadius: CGFloat = 12.0
+        static let highlightBorderWidth: CGFloat = 2.0
+        static let noBorderWidth: CGFloat = 0.0
+        static let highlightAnimationDuration: Double = 0.4
         static let newResultHighlightDuration: Double = 3.0
     }
 
-    private var latestSample: MesoNoseSample? {
-        bleManager.mesoNoseSamples.first
-    }
-
     private var formattedHumidity: String {
-        if let rh = latestSample?.humidity, rh > MesoNoseConstants.zeroDouble {
-            return String(format: "%.1f%% RH", rh)
+        if let rh = bleManager.settledHeaderHumidity, rh > MesoNoseConstants.zeroDouble {
+            return String(format: UIConstants.humidityFormat, rh)
         }
-        return "--% RH"
+        return UIConstants.humidityPlaceholder
     }
     
     private var batteryState: BatteryDisplayState {
-            guard bleManager.isConnected else {
-                return .unknown
-            }
-
-            if bleManager.isExternalPower {
-                return .externalPower
-            }
-
-            guard let battery = bleManager.mesoNoseBattery ?? latestSample?.battery else {
-                return .unknown
-            }
-
-            return .battery(level: battery)
+        guard bleManager.isConnected else {
+            return .unknown
         }
+
+        if bleManager.isExternalPower {
+            return .externalPower
+        }
+
+        guard let battery = bleManager.settledHeaderBattery else {
+            return .unknown
+        }
+
+        return .battery(level: battery)
+    }
 
     private var recentBreathSamples: [MesoNoseSample] {
         Array(bleManager.allBreathSamples.prefix(UIConstants.dashboardCardLimit))
@@ -74,7 +83,6 @@ struct VotreAirDashboardView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: UIConstants.mainVStackSpacing) {
-                    // Header Bar with Top-Right Settings Gear Link
                     VotreAirHeaderView(
                         temperatureText: formattedTemperature,
                         humidityText: formattedHumidity,
@@ -83,15 +91,12 @@ struct VotreAirDashboardView: View {
                         batteryColor: batteryState.iconColor
                     )
 
-                    // Translucent Action Card
                     BreathOdorInsightCard(bleManager: bleManager)
 
-                    Spacer(minLength: 20)
+                    Spacer(minLength: UIConstants.sectionSpacerMinLength)
 
-                    // Your Air Insights Section
                     if !bleManager.allBreathSamples.isEmpty {
                         VStack(alignment: .leading, spacing: UIConstants.sectionVStackSpacing) {
-                            // Section Header with "See All"
                             HStack {
                                 Text(UIConstants.sectionTitle)
                                     .font(.system(size: UIConstants.sectionTitleFontSize, weight: .bold, design: .rounded))
@@ -105,20 +110,26 @@ struct VotreAirDashboardView: View {
                                         .foregroundColor(Color.appPrimaryText)
                                 }
                             }
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, UIConstants.headerHorizontalPadding)
 
                             VStack(spacing: UIConstants.cardsVStackSpacing) {
                                 ForEach(recentBreathSamples, id: \.timestamp) { sample in
                                     let isNewResult = (sample.timestamp == highlightedSampleID)
                                     
                                     MesoNoseResultCard(sample: sample)
-                                        .scaleEffect(isNewResult ? 1.03 : 1.0)
-                                        .shadow(color: isNewResult ? Color.green.opacity(0.40) : Color.clear, radius: 8)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 12)
-                                                .stroke(isNewResult ? Color.green : Color.clear, lineWidth: 2)
+                                        .scaleEffect(isNewResult ? UIConstants.highlightScaleActive : UIConstants.highlightScaleNormal)
+                                        .shadow(
+                                            color: isNewResult ? Color.green.opacity(UIConstants.highlightShadowOpacity) : Color.clear,
+                                            radius: UIConstants.highlightShadowRadius
                                         )
-                                        .animation(.easeInOut(duration: 0.4), value: isNewResult)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: UIConstants.cardCornerRadius)
+                                                .stroke(
+                                                    isNewResult ? Color.green : Color.clear,
+                                                    lineWidth: isNewResult ? UIConstants.highlightBorderWidth : UIConstants.noBorderWidth
+                                                )
+                                        )
+                                        .animation(.easeInOut(duration: UIConstants.highlightAnimationDuration), value: isNewResult)
                                 }
                             }
                         }
@@ -145,7 +156,9 @@ struct VotreAirDashboardView: View {
         }
     }
 }
+
 // MARK: - Battery Presentation State
+
 enum BatteryDisplayState {
     case battery(level: Int)
     case externalPower

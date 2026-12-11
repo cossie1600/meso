@@ -70,7 +70,6 @@ extension BluetoothManager: CBPeripheralDelegate {
         }
     }
 
-
     func peripheral(
         _ peripheral: CBPeripheral,
         didUpdateNotificationStateFor characteristic: CBCharacteristic,
@@ -94,12 +93,16 @@ extension BluetoothManager: CBPeripheralDelegate {
                     self.statusText = MesoNoseUIStrings.sensorWarmingUpColdBoot
                 }
 
-                AppLogger.writeLog(BMLogMessages.handshakeTriggeringBurst)
-                
                 self.cancelInitialBurstTimer()
+                self.isInitialBurstSettling = true
+                AppLogger.writeLog(BMLogMessages.handshakeTriggeringBurst)
 
                 let workItem = DispatchWorkItem { [weak self] in
-                    guard let self = self, self.mesoNosePeripheral?.state == .connected else { return }
+                    guard let self = self else { return }
+                    self.isInitialBurstSettling = false
+                    self.commitLatestSettledHeaderTelemetry()
+
+                    guard self.mesoNosePeripheral?.state == .connected else { return }
                     guard self.breathTestState == .idle || self.breathTestState == .coldBootWarmup else {
                         AppLogger.writeLog(BMLogMessages.initialBurstTestActive)
                         return
@@ -130,36 +133,38 @@ extension BluetoothManager: CBPeripheralDelegate {
 
         guard var currentBuffer = incomingBuffers[deviceID], !currentBuffer.isEmpty else { return }
 
-        while let newLineIndex = currentBuffer.firstIndex(of: "\n") {
-            let line = String(currentBuffer[..<newLineIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
-            currentBuffer.removeSubrange(..<currentBuffer.index(after: newLineIndex))
-            incomingBuffers[deviceID] = currentBuffer
+        if let newlineChar = BMConstants.newlineString.first {
+            while let newLineIndex = currentBuffer.firstIndex(of: newlineChar) {
+                let line = String(currentBuffer[..<newLineIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+                currentBuffer.removeSubrange(..<currentBuffer.index(after: newLineIndex))
+                incomingBuffers[deviceID] = currentBuffer
 
-            if line.isEmpty { continue }
+                if line.isEmpty { continue }
 
-            if line.hasPrefix(BMConstants.firmwareLogPrefix) {
-                continue
-            }
-
-            if line.contains(BMConstants.syncCompleteToken) {
-                AppLogger.writeLog(BMLogMessages.syncCompleteReceived)
-                DispatchQueue.main.async {
-                    self.updateStatusOnMainThread(to: BMConstants.statusConnectedLive)
+                if line.hasPrefix(BMConstants.firmwareLogPrefix) {
+                    continue
                 }
-                continue
-            }
 
-            if line.hasPrefix(BMConstants.jsonObjectStart) {
-                if line.isMesoNosePayload {
-                    AppLogger.writeLog(BMLogMessages.mesoNosePayloadIngestion(line))
-                    handleMesoNosePacket(line)
-                } else {
-                    AppLogger.writeLog(BMLogMessages.unrecognizedPayloadSkipped(line))
+                if line.contains(BMConstants.syncCompleteToken) {
+                    AppLogger.writeLog(BMLogMessages.syncCompleteReceived)
+                    DispatchQueue.main.async {
+                        self.updateStatusOnMainThread(to: BMConstants.statusConnectedLive)
+                    }
+                    continue
                 }
-                continue
-            }
 
-            parseMesoPinPacket(line)
+                if line.hasPrefix(BMConstants.jsonObjectStart) {
+                    if line.isMesoNosePayload {
+                        AppLogger.writeLog(BMLogMessages.mesoNosePayloadIngestion(line))
+                        handleMesoNosePacket(line)
+                    } else {
+                        AppLogger.writeLog(BMLogMessages.unrecognizedPayloadSkipped(line))
+                    }
+                    continue
+                }
+
+                parseMesoPinPacket(line)
+            }
         }
 
         let jsonObjects = extractJSONObjects(from: &currentBuffer)

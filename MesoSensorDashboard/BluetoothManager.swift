@@ -28,6 +28,11 @@ class BluetoothManager: NSObject, AirQualityManagerProtocol {
     private let savedMesoPinUUIDKey = BMConstants.savedMesoPinUUIDKey
     
     @Published var mesoNoseBattery: Int? = nil
+    @Published var settledHeaderTempC: Double? = nil
+    @Published var settledHeaderHumidity: Double? = nil
+    @Published var settledHeaderBattery: Int? = nil
+    var isInitialBurstSettling: Bool = false
+    
     @Published var isExternalPower: Bool = false
     @Published var ignoredMesoNoseUUID: UUID? = nil
     @Published var isPairingModeActive: Bool = false
@@ -216,6 +221,10 @@ class BluetoothManager: NSObject, AirQualityManagerProtocol {
     func cancelInitialBurstTimer() {
         initialBurstWorkItem?.cancel()
         initialBurstWorkItem = nil
+        if isInitialBurstSettling {
+            isInitialBurstSettling = false
+            commitLatestSettledHeaderTelemetry()
+        }
     }
 
     func setSamplingMode(mode: SamplingMode = AppConfig.samplingMode) {

@@ -271,6 +271,14 @@ extension BluetoothManager {
                     "Failed to fetch Meso Nose samples: \(error.localizedDescription)"
                 )
         }
+        
+        if self.settledHeaderTempC == nil,
+                   let latestStored = self.mesoNoseSamples.first(where: {
+                       $0.temp > MesoNoseConstants.zeroDouble && $0.humidity > MesoNoseConstants.zeroDouble
+                   }) {
+                    self.settledHeaderTempC = latestStored.temp
+                    self.settledHeaderHumidity = latestStored.humidity
+                }
     }
     
     /// Fetches the next 10 historical records directly from SQLite
