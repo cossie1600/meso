@@ -16,6 +16,7 @@
 #include "breath_kinetics_engine.h"
 #include "battery_monitor.h"
 
+
 #define ENABLE_SERIAL_LOGS true
 #define ENABLE_VERBOSE_DEBUG false
 
@@ -222,6 +223,7 @@ volatile bool hasPendingCommand = false;
 SensorData sensorData;
 
 bsecSensor defaultSensorList[] = {
+  BSEC_OUTPUT_IAQ,
   BSEC_OUTPUT_RAW_TEMPERATURE,
   BSEC_OUTPUT_RAW_HUMIDITY,
   BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_TEMPERATURE,
@@ -257,17 +259,23 @@ bool updateBsecSubscription(float sampleRate) {
   if (!bsecReady || bsec == nullptr) return false;
 
   const bool isAlreadyTargetProfile =
-    ((sampleRate == BSEC_SAMPLE_RATE_LP)  && (currentProfile == PROFILE_LP_3S)) ||
-    ((sampleRate == BSEC_SAMPLE_RATE_ULP) && (currentProfile == PROFILE_ULP_300S));
+    ((sampleRate == BSEC_SAMPLE_RATE_CONT) && (currentProfile == PROFILE_LP_3S)) ||
+    ((sampleRate == BSEC_SAMPLE_RATE_ULP)  && (currentProfile == PROFILE_ULP_300S));
 
   if (isAlreadyTargetProfile && (bsec->status >= BSEC_OK)) {
     VERBOSE_LOG(String(MesoPowerLogs::BSEC_SUB_SKIPPED));
     return true;
   }
 
-  // Re-run bsec_init() via begin() on the existing instance to clear the 300s ULP nextCall timestamp
-  if (!bsec->begin(bmeI2cAddr, Wire)) {
-    logMessage(String(MesoPowerLogs::BSEC_SUB_FAIL) + String(bsec->status));
+  // Reset BME688 registers and recreate Bsec2 wrapper to clear any 300s ULP schedule
+  if (bsec != nullptr) {
+    bsec->sensor.softReset();
+    delay(10);
+  }
+  delete bsec;
+  bsec = new Bsec2();
+  if (bsec == nullptr || !bsec->begin(bmeI2cAddr, Wire)) {
+    logMessage(String(MesoPowerLogs::BSEC_SUB_FAIL) + (bsec ? String((int)bsec->status) : String("-1")));
     bsecReady = false;
     currentProfile = PROFILE_OFF;
     return false;
@@ -275,16 +283,17 @@ bool updateBsecSubscription(float sampleRate) {
   bsec->attachCallback(newDataCallback);
 
   const bool subOk = bsec->updateSubscription(defaultSensorList, numDefaultSensors, sampleRate);
-  const bool isSubscriptionActive = subOk || (bsec->status >= BSEC_OK);
+  logMessage("[BSEC SUB]: rate=" + String(sampleRate, 4) + " subOk=" + String(subOk) + " status=" + String((int)bsec->status));
 
-  if (isSubscriptionActive) {
-    if (sampleRate == BSEC_SAMPLE_RATE_LP) {
+  if (subOk && bsec->status >= BSEC_OK) {
+    if (sampleRate == BSEC_SAMPLE_RATE_CONT) {
       currentProfile = PROFILE_LP_3S;
       logMessage(String(MesoPowerLogs::BSEC_CUSTOM_LP_INIT));
     } else if (sampleRate == BSEC_SAMPLE_RATE_ULP) {
       currentProfile = PROFILE_ULP_300S;
       logMessage(String(MesoPowerLogs::BSEC_CLEAN_ULP_INIT));
     }
+    bsec->run();
     return true;
   }
 
@@ -333,7 +342,7 @@ bool readBsecFrame(float &outGasRes) {
 bool prepareAndCaptureBaseline(float &outBaselineRes, float &outBaseHumidity, float &outBaseTemp) {
   logMessage("[PREPARE BASELINE]: Capturing baseline samples in BSEC LP Mode...");
   if (currentProfile != PROFILE_LP_3S) {
-    if (!updateBsecSubscription(BSEC_SAMPLE_RATE_LP)) {
+    if (!updateBsecSubscription(BSEC_SAMPLE_RATE_CONT)) {
       logMessage("[PREPARE BASELINE ERROR]: Failed to transition to LP Mode!");
       return false;
     }
@@ -514,6 +523,7 @@ void processBreathTestResults(float baseRes, float minRes, float maxDeltaHumidit
   if (deltaDrop < 0.0f) deltaDrop = 0.0f;
 
   // Reuse resting idle batteryPct (avoids ~30 mA heater + BLE voltage sag dip)
+  sensorData.isCharging = BatteryMonitor::isCharging();
   sensorData.currentGasRes = minRes;
   sensorData.deltaDrop = deltaDrop;
   sensorData.rBreathMin = static_cast<long>(minRes);
@@ -556,7 +566,7 @@ void runBreathSequence() {
   // Guard against mid-test MOX heater brownout on borderline cells
   if (!BatteryMonitor::isCharging() && BatteryConfig::HAS_BATTERY_MONITOR) {
     float restingVolts = 0.0f;
-    const uint8_t restingSoc = BatteryMonitor::readPercentageAndVoltage(restingVolts);
+    const int8_t restingSoc = BatteryMonitor::readPercentageAndVoltage(restingVolts);
     if (restingVolts >= BatteryConfig::MIN_PHYSICAL_CELL_DETECT_VOLTS &&
         restingVolts < BatteryConfig::MIN_BREATH_TEST_START_VOLTS) {
       logMessage("[SEQUENCE ABORTED]: Battery voltage (" + String(restingVolts, VOLTAGE_FLOAT_PRECISION) +
@@ -698,7 +708,7 @@ void handleCommand(String command) {
     pendingBreathCommand = true;
   } else if (command == CMD_SET_ACTIVE_SAMPLING) {
     if (currentProfile != PROFILE_LP_3S) {
-      updateBsecSubscription(BSEC_SAMPLE_RATE_LP);
+      updateBsecSubscription(BSEC_SAMPLE_RATE_CONT);
       currentProfile = PROFILE_LP_3S;
       dispatchData("{\"state\":\"" + String(STATE_PROFILE_LP) + "\"}");
       logMessage("[POWER]: Transitioned to BSEC LP (3s) Mode.");
@@ -731,7 +741,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 
     logMessage(F("[BLE CONNECT]: Central connected. Fast GATT discovery window active."));
 
-    if (bsec != nullptr && currentMode != MODE_BREATH_TEST) {
+    if (bsec != nullptr && currentMode == MODE_IDLE) {
       resetToULP();
       logMessage(String(MesoLogStrings::LOG_BLE_RESTORE_ULP));
     }
@@ -758,8 +768,7 @@ class CharacteristicCallbacks : public NimBLECharacteristicCallbacks {
   void onSubscribe(NimBLECharacteristic *pCharacteristic, NimBLEConnInfo &connInfo, uint16_t subValue) override {
     if (subValue > 0 && currentMode != MODE_BREATH_TEST) {
       if (sensorData.currentGasRes > 0.0f || sensorData.currentTemp != 0.0f) {
-        float measuredVoltage = 0.0f;
-        sensorData.batteryPct = BatteryMonitor::readPercentageAndVoltage(measuredVoltage);
+        sensorData.refreshBatteryState();
         dispatchData(sensorData.toJsonString());
       }
     }
@@ -794,7 +803,7 @@ void adjustAdvertisingPower() {
 
 void printSystemStatus() {
   float cellVoltage = 0.0f;
-  const uint8_t soc = BatteryMonitor::readPercentageAndVoltage(cellVoltage);
+  const int8_t soc = BatteryMonitor::readPercentageAndVoltage(cellVoltage);
   const char *profileLabel = (currentProfile == PROFILE_LP_3S)
                                ? STATE_PROFILE_LP
                                : ((currentProfile == PROFILE_ULP_300S) ? STATE_PROFILE_ULP : RESULT_NONE);
@@ -840,7 +849,7 @@ bool checkAndEnforceBatterySafety(bool isUsbTethered) {
   static uint8_t consecutiveLowVoltageHits = 0;
 
   float cellVoltage = 0.0f;
-  uint8_t soc = BatteryMonitor::readPercentageAndVoltage(cellVoltage);
+  int8_t soc = BatteryMonitor::readPercentageAndVoltage(cellVoltage);
 
   // Validate that voltage is in the genuine cell range and below critical cutoff
   if (cellVoltage >= BatteryConfig::MIN_PHYSICAL_CELL_DETECT_VOLTS && cellVoltage < MesoPowerConfig::CRITICAL_LOW_BATTERY_SHUTDOWN_VOLTS) {
@@ -937,8 +946,7 @@ void setup() {
   Serial.println(F("\n=== MESO NOSE BOOTING ==="));
   logMessage(F("[SYS INIT]: Firmware Booting (Meso Nose Pure BSEC Kinetics)"));
 
-  float initialVoltage = 0.0f;
-  sensorData.batteryPct = BatteryMonitor::readPercentageAndVoltage(initialVoltage);
+  sensorData.refreshBatteryState();
 
   // Scale CPU clock BEFORE NimBLE and I2C initialize so RF PLL & bus dividers lock cleanly
   if (!isUsbConnected) {
@@ -1054,9 +1062,7 @@ void loop() {
     if ((millis() - lastNotifyTime) >= activeNotifyInterval) {
       lastNotifyTime = millis();
       if (sensorData.currentGasRes > 0.0f || sensorData.currentTemp != 0.0f) {
-        float measuredVoltage = 0.0f;
-        sensorData.batteryPct = BatteryMonitor::readPercentageAndVoltage(measuredVoltage);
-
+        const float measuredVoltage = sensorData.refreshBatteryState();
         logMessage("[BATT DIAG]: Measured Cell Voltage: " + String(measuredVoltage, 3) + " V | SoC: " + String(sensorData.batteryPct) + " %");
         dispatchData(sensorData.toJsonString());
       }

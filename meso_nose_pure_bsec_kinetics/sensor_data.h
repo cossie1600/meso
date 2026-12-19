@@ -1,6 +1,6 @@
 #ifndef SENSOR_DATA_H
 #define SENSOR_DATA_H
-
+#include "battery_monitor.h"
 #include <Arduino.h>
 
 enum OperationMode : uint8_t {
@@ -29,7 +29,8 @@ struct SensorData {
   float currentCO2 = 0.0f; // Intact
   uint8_t currentHeaterStep = 0;
   uint8_t bsecAccuracy = 0;
-  uint8_t batteryPct = 100;
+  int8_t batteryPct = -1;
+  bool isCharging = false;
   float deltaDrop = 0.0f;
   float selectivityRatio = 1.0f;
   float recoveryLagSec = 0.0f;
@@ -44,6 +45,7 @@ struct SensorData {
     json += "\"voc\":" + String((long)currentGasRes) + ",";
     json += "\"co2\":" + String((int)currentCO2) + ",";
     json += "\"battery\":" + String(batteryPct) + ",";
+    json += "\"charging\":" + String(isCharging ? "true" : "false") + ",";
     json += "\"breath_drop_delta\":" + String(deltaDrop, SensorFormatConstants::STANDARD_FLOAT_PRECISION) + ",";
     json += "\"selectivity_ratio\":" + String(selectivityRatio, SensorFormatConstants::HIGH_FLOAT_PRECISION) + ",";
     json += "\"recovery_lag_sec\":" + String(recoveryLagSec, SensorFormatConstants::HIGH_FLOAT_PRECISION) + ",";
@@ -51,6 +53,13 @@ struct SensorData {
     json += "\"ptc_result\":\"" + ptcResult + "\"";
     json += "}";
     return json;
+  }
+
+  float refreshBatteryState() {
+    float measuredVoltage = 0.0f;
+    batteryPct = BatteryMonitor::readPercentageAndVoltage(measuredVoltage);
+    isCharging = BatteryMonitor::isCharging();
+    return measuredVoltage;
   }
 };
 

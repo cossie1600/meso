@@ -80,10 +80,10 @@ namespace BatteryMonitor {
 #endif
   }
 
-  uint8_t readPercentageAndVoltage(float &outVoltage) {
+  int8_t readPercentageAndVoltage(float &outVoltage) {
     if (!BatteryConfig::HAS_BATTERY_MONITOR) {
       outVoltage = BatteryConfig::UNINITIALIZED_VOLTAGE_SENTINEL;
-      return BatteryConfig::USB_POWERED_FALLBACK_PERCENT;
+      return BatteryConfig::NO_BATTERY_DETECTED_PERCENT;
     }
 
     static float s_filteredVoltage = BatteryConfig::UNINITIALIZED_VOLTAGE_SENTINEL;
@@ -100,12 +100,12 @@ namespace BatteryMonitor {
     const float rawVoltage = (averagePinMv / BatteryConfig::MILLIVOLTS_PER_VOLT) *
                              BatteryConfig::VOLTAGE_DIVIDER_RATIO;
 
-    // Below 1.50V implies batteryless USB VBUS operation
+    // Below 1.50V means no physical LiPo cell is detected on the ADC pin
     if (rawVoltage < BatteryConfig::MIN_PHYSICAL_CELL_DETECT_VOLTS) {
       s_filteredVoltage = BatteryConfig::UNINITIALIZED_VOLTAGE_SENTINEL;
       s_lastUntetheredPct = BatteryConfig::UNINITIALIZED_PERCENT_SENTINEL;
       outVoltage = rawVoltage;
-      return BatteryConfig::USB_POWERED_FALLBACK_PERCENT;
+      return BatteryConfig::NO_BATTERY_DETECTED_PERCENT;
     }
 
     if (s_filteredVoltage < 0.0f) {
@@ -120,7 +120,7 @@ namespace BatteryMonitor {
 
     // Prevent upward SoC bounce when discharging on battery; allow rising SoC while charging
     if (!isCharging()) {
-      if (s_lastUntetheredPct <= BatteryConfig::USB_POWERED_FALLBACK_PERCENT &&
+      if (s_lastUntetheredPct <= BatteryConfig::MAX_VALID_BATTERY_PERCENT &&
           computedPct > s_lastUntetheredPct) {
         computedPct = s_lastUntetheredPct;
       }
@@ -129,7 +129,7 @@ namespace BatteryMonitor {
       s_lastUntetheredPct = BatteryConfig::UNINITIALIZED_PERCENT_SENTINEL;
     }
 
-    return computedPct;
+    return static_cast<int8_t>(computedPct);
   }
 
 } // namespace BatteryMonitor

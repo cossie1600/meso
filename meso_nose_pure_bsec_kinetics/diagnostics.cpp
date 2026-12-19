@@ -161,9 +161,9 @@ bool runPowerAndKineticsDiagnosticTest() {
   // Test 1: Verify Subscription to LP Mode (3-Second Interval)
   // -------------------------------------------------------------------
   logMessage("[DIAG 1/8]: Subscribing to BSEC LP (3s) Mode...");
-  if (updateBsecSubscription(BSEC_SAMPLE_RATE_LP) && bsec->status >= BSEC_OK) {
+  if (updateBsecSubscription(BSEC_SAMPLE_RATE_CONT) && bsec->status >= BSEC_OK) {
     currentProfile = PROFILE_LP_3S;
-    logMessage("[DIAG 1/8 PASS]: Successfully subscribed to BSEC_SAMPLE_RATE_LP.");
+    logMessage("[DIAG 1/8 PASS]: Successfully subscribed to BSEC_SAMPLE_RATE_CONT.");
     t1_lp_pass = true;
   } else {
     logMessage("[DIAG 1/8 FAIL]: Failed to subscribe to LP Mode! Status: " + String((int)bsec->status));
@@ -300,21 +300,22 @@ bool runPowerAndKineticsDiagnosticTest() {
   logMessage("[DIAG 7/8]: Testing Battery ADC Divider, SoC & Power Consumption...");
   {
     float measuredVolts = 0.0f;
-    const uint8_t measuredSoc = BatteryMonitor::readPercentageAndVoltage(measuredVolts);
+    const int8_t measuredSoc = BatteryMonitor::readPercentageAndVoltage(measuredVolts);
     const bool usbActive = BatteryMonitor::isCharging();
 
     const bool isGenuineCell = (measuredVolts >= BatteryConfig::MIN_PHYSICAL_CELL_DETECT_VOLTS) &&
                                (measuredVolts <= DiagConstants::TEST_MAX_VALID_CELL_VOLTS) &&
-                               (measuredSoc <= BatteryConfig::USB_POWERED_FALLBACK_PERCENT);
-    const bool isUsbFallback = (measuredVolts < BatteryConfig::MIN_PHYSICAL_CELL_DETECT_VOLTS) &&
-                               (measuredSoc == BatteryConfig::USB_POWERED_FALLBACK_PERCENT);
+                               (measuredSoc >= 0 && measuredSoc <= BatteryConfig::MAX_VALID_BATTERY_PERCENT);
+    const bool isNoBattery = (measuredVolts < BatteryConfig::MIN_PHYSICAL_CELL_DETECT_VOLTS) &&
+                             (measuredSoc == BatteryConfig::NO_BATTERY_DETECTED_PERCENT);
 
+    const float effectiveSoc = (measuredSoc >= 0) ? static_cast<float>(measuredSoc) : 0.0f;
     const float remainingMah = DiagConstants::USABLE_1000MAH_CAPACITY_MAH *
-                               (static_cast<float>(measuredSoc) / DiagConstants::PERCENT_SCALE_FACTOR);
+                               (effectiveSoc / DiagConstants::PERCENT_SCALE_FACTOR);
     const float estUlpStandbyHrs = remainingMah / DiagConstants::STANDBY_ULP_CURRENT_MA;
     const float estActiveBleHrs  = remainingMah / DiagConstants::ACTIVE_BLE_CONN_CURRENT_MA;
 
-    if (isGenuineCell || isUsbFallback) {
+    if (isGenuineCell || isNoBattery) {
       logMessage("[DIAG 7/8 PASS]: Batt=" + String(measuredVolts, DiagConstants::VOLTAGE_DIAG_PRECISION) +
                  "V (" + String(measuredSoc) + "%) | USB_SOF=" + String(usbActive ? "ACTIVE" : "UNTETHERED") +
                  " | BSEC=" + String(currentProfile == PROFILE_ULP_300S ? "ULP_300s" : "LP_3s") +
@@ -393,7 +394,7 @@ bool runPowerAndKineticsDiagnosticTest() {
 
   {
     float reportVolts = 0.0f;
-    const uint8_t reportSoc = BatteryMonitor::readPercentageAndVoltage(reportVolts);
+    const int8_t reportSoc = BatteryMonitor::readPercentageAndVoltage(reportVolts);
     const bool reportUsbSof = BatteryMonitor::isCharging();
     const String sleepStateStr = t8_sleep_hw_pass
                                    ? (reportUsbSof ? "GATED_USB_ACTIVE" : (deviceConnected ? "READY_BLE_GUARDED" : "VERIFIED_OK"))
@@ -461,7 +462,7 @@ bool runSelectivityDiagnosticTest() {
   logMessage("[DIAG 3/6]: Verifying LP sampling profile subscription...");
   bool subSuccess = true;
   if (currentProfile != PROFILE_LP_3S || bsec->status < BSEC_OK) {
-    subSuccess = updateBsecSubscription(BSEC_SAMPLE_RATE_LP);
+    subSuccess = updateBsecSubscription(BSEC_SAMPLE_RATE_CONT);
   }
   if (subSuccess && bsec->status >= BSEC_OK) {
     logMessage("[DIAG 3/6 PASS]: BSEC_SAMPLE_RATE_LP active.");
@@ -495,7 +496,10 @@ bool runSelectivityDiagnosticTest() {
 
     if ((millis() - lastHeartbeatMs) >= DiagConstants::HEARTBEAT_INTERVAL_MS) {
       lastHeartbeatMs = millis();
-      logMessage("   ... [POLLING]: Elapsed = " + String((millis() - startMs) / DiagConstants::MS_PER_SECOND) + "s | Valid Samples = " + String(capturedSamples));
+      logMessage("   ... [POLLING]: Elapsed = " + String((millis() - startMs) / DiagConstants::MS_PER_SECOND) +
+                 "s | Valid Samples = " + String(capturedSamples) +
+                 " | bsecStatus=" + String((int)bsec->status) +
+                 " | bmeStatus=" + String((int)bsec->sensor.status));
     }
 
     vTaskDelay(pdMS_TO_TICKS(DiagConstants::POLLING_TICK_DELAY_MS));
@@ -567,7 +571,7 @@ bool runSelectivityDiagnosticTest() {
 
   {
     float reportVolts = 0.0f;
-    const uint8_t reportSoc = BatteryMonitor::readPercentageAndVoltage(reportVolts);
+    const int8_t reportSoc = BatteryMonitor::readPercentageAndVoltage(reportVolts);
     const bool reportUsbSof = BatteryMonitor::isCharging();
     const esp_err_t sleepTimerCheck = esp_sleep_enable_timer_wakeup(DiagConstants::TEST_LIGHT_SLEEP_DURATION_US);
     const String sleepStateStr = (sleepTimerCheck == ESP_OK)

@@ -45,9 +45,11 @@ constexpr size_t LIPO_CURVE_POINT_COUNT =
   sizeof(LIPO_DISCHARGE_CURVE) / sizeof(LIPO_DISCHARGE_CURVE[0]);
 
   // State-of-Charge Smoothing & Sentinel Constants (Zero Magic Numbers)
-  constexpr uint8_t USB_POWERED_FALLBACK_PERCENT     = 100U;
+  constexpr int8_t  NO_BATTERY_DETECTED_PERCENT      = -1;
+  constexpr uint8_t MAX_VALID_BATTERY_PERCENT        = 100U;
   constexpr uint8_t EMPTY_CELL_PERCENT               = 0U;
   constexpr uint8_t UNINITIALIZED_PERCENT_SENTINEL   = 255U;
+  
   constexpr float   UNINITIALIZED_VOLTAGE_SENTINEL   = -1.0f;
   constexpr float   SOC_EMA_ALPHA                    = 0.25f;   // Smooths ADC ripple without lag
 
@@ -59,7 +61,7 @@ constexpr size_t LIPO_CURVE_POINT_COUNT =
 namespace BatteryMonitor {
   void init();
   bool isCharging();
-  uint8_t readPercentageAndVoltage(float &outVoltage);
+  int8_t readPercentageAndVoltage(float &outVoltage);
 }
 
 #endif // BATTERY_MONITOR_H

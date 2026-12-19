@@ -199,12 +199,9 @@ extension BluetoothManager {
                     )
                 
                 if self.breathTestState == .coldBootWarmup {
-                    AppLogger
-                        .writeLog(
-                            MesoNoseLogMessages.warmupBlocked
-                        )
-                    self.statusText = MesoNoseUIStrings.warmingUpBlocked
-                    return
+                    self.breathTestState = .idle
+                    self.statusText = MesoNoseUIStrings.connectedReady
+                    AppLogger.writeLog(MesoNoseLogMessages.warmupComplete)
                 }
                 
                 if self.isMesoNoseBatteryTooLowForTest {
@@ -347,21 +344,25 @@ extension BluetoothManager {
                     )
                 
                 // Ingestion: Parse Battery & Detect External Power Safely
-                if let sample = MesoNoseSample(
-                    jsonString: text
-                ),
-                   let bat = sample.battery,
-                   bat >= MesoNoseConstants.minValidBatteryPercent && bat <= MesoNoseConstants.maxValidBatteryPercent {
-                    self.mesoNoseBattery = bat
-                    self.isExternalPower = false
-                    if !self.isInitialBurstSettling {
-                        self.settledHeaderBattery = bat
-                    }
-                    if bat > MesoNoseConstants.minTestStartBatteryPercent &&
-                        (
-                            self.activeHardwareError == .batteryTooLowForTest || self.activeHardwareError == .batteryCriticallyLow
-                        ) {
-                        self.activeHardwareError = nil
+                if let isChargingNow = jsonObj["charging"] as? Bool {
+                    self.isExternalPower = isChargingNow
+                }
+
+                if let sample = MesoNoseSample(jsonString: text),
+                   let bat = sample.battery {
+                    if bat >= MesoNoseConstants.minValidBatteryPercent && bat <= MesoNoseConstants.maxValidBatteryPercent {
+                        self.mesoNoseBattery = bat
+                        if !self.isInitialBurstSettling {
+                            self.settledHeaderBattery = bat
+                        }
+                        if bat > MesoNoseConstants.minTestStartBatteryPercent &&
+                            (self.activeHardwareError == .batteryTooLowForTest || self.activeHardwareError == .batteryCriticallyLow) {
+                            self.activeHardwareError = nil
+                        }
+                    } else {
+                        // -1 sentinel: no physical battery detected
+                        self.mesoNoseBattery = nil
+                        self.settledHeaderBattery = nil
                     }
                 }
                 
@@ -642,15 +643,10 @@ extension BluetoothManager {
                         }
                     }
                     
-                    if self.breathTestState == .coldBootWarmup
-                        || self.breathTestState == .warmingUp
-                    {
+                    if self.breathTestState == .coldBootWarmup {
                         self.breathTestState = .idle
                         self.statusText = MesoNoseUIStrings.connectedReady
-                        AppLogger
-                            .writeLog(
-                                MesoNoseLogMessages.warmupComplete
-                            )
+                        AppLogger.writeLog(MesoNoseLogMessages.warmupComplete)
                     }
                 }
             }

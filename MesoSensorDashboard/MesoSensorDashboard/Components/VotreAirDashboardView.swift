@@ -65,7 +65,7 @@ struct VotreAirDashboardView: View {
         }
 
         if bleManager.isExternalPower {
-            return .externalPower
+            return .charging(level: bleManager.settledHeaderBattery)
         }
 
         guard let battery = bleManager.settledHeaderBattery else {
@@ -161,7 +161,7 @@ struct VotreAirDashboardView: View {
 
 enum BatteryDisplayState {
     case battery(level: Int)
-    case externalPower
+    case charging(level: Int?)
     case unknown
 
     private struct BatteryStrings {
@@ -186,8 +186,11 @@ enum BatteryDisplayState {
         switch self {
         case .battery(let level):
             return String(format: BatteryStrings.percentFormat, level)
-        case .externalPower:
-            return BatteryStrings.usbLabel
+        case .charging(let level):
+            if let level {
+                return String(format: BatteryStrings.percentFormat, level)
+            }
+            return ""
         case .unknown:
             return BatteryStrings.unknownLabel
         }
@@ -195,7 +198,7 @@ enum BatteryDisplayState {
 
     var iconName: String {
         switch self {
-        case .externalPower:
+        case .charging:
             return BatteryStrings.boltIcon
         case .unknown:
             return BatteryStrings.slashIcon
@@ -215,7 +218,7 @@ enum BatteryDisplayState {
 
     var iconColor: Color {
         switch self {
-        case .externalPower:
+        case .charging:
             return Color.yellow
         case .unknown:
             return Color.appSecondaryText
